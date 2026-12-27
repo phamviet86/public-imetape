@@ -47,6 +47,11 @@ while data := os.read(0, 4096):
         continue
     if bug == "paste-aware" and len(data) > 1 and data.endswith(b"\r"):
         data = data[:-1]  # takes Enter inside a longer read for a pasted newline
+    if bug == "enter-as-text" and len(data) > 1 and data.endswith(b"\r"):
+        line.feed(data[:-1])
+        line.text = line.text[: line.cursor] + "\r" + line.text[line.cursor :]
+        line.cursor += 1
+        continue
     if bug in BUGS:
         reads.append(data)
         if data.endswith(b"\r"):

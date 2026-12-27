@@ -99,7 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
     what.add_argument("--tape", action="append", metavar="FILE", default=[], help="also replay a tape")
     what.add_argument("--seed", type=int, default=0, help="for the random profile")
     drive = p.add_argument_group("driving the program")
-    drive.add_argument("--ready", metavar="RE", help="wait for this output; default: wait for quiet")
+    drive.add_argument("--ready", metavar="RE", help="wait for this output; default: wait until output stops; '' if "
+                            "the program prints nothing at the start")
     drive.add_argument("--submit", type=_submit, default=b"\r", metavar="KEYS",
                        help="enter (default), newline, none, or bytes such as '\\x04'")
     drive.add_argument("--reuse", action="store_true",

@@ -64,7 +64,7 @@ COMPONENTS = [
     ("Textual Input", pip("textual") + f", Python {platform.python_version()}", FILE,
      [PYTHON, str(EX / "textual/host.py")],
      "Checked by hand: the key parser returns the right keys in the right order. In a mixed read the "
-     "text is inserted first and the backspaces act afterwards. The same result (`chao` for `chào`) "
+     "text is usually inserted first and the backspaces act afterwards. The same result (`chao` for `chào`) "
      "appears without imetape and without a pty, with Textual's own test driver. `Input` accepts only "
      "keys for which Python's `str.isprintable()` is true, which excludes U+200D (emoji joiner) and U+202F."),
     ("Bubble Tea textinput", ", ".join(GO.splitlines()).replace("charm.land/", ""), FILE,
@@ -118,7 +118,7 @@ def examples(report):
 
 
 def main():
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(8) as pool:
         reports = list(pool.map(test, COMPONENTS))
     counts = [[sum(r["status"] == s for r in rep["results"]) for s in ("ok", "corrupted", "untested")]
               for rep in reports]
@@ -131,6 +131,7 @@ def main():
         "- Every profile is **synthetic**: made from the typing model and the corpus, not recorded.",
         "- Each row describes one version of a component inside our small host app in `examples/`. It says "
         "nothing about programs that use the component in another way.",
+        "- A program that handles a read in several tasks can give slightly different counts in another run.",
         "- Cells show correct results / typed cases. An accepted design choice counts as correct and is "
         "listed below each table.", "",
         "| Component | Versions | Correct | Corrupted | Untested |", "| --- | --- | --- | --- | --- |",

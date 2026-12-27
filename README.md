@@ -63,6 +63,7 @@ running, add `--reuse`, which is much faster; then it restarts only after a wron
 result. Other useful options:
 
 - `--ready '^> '` waits for a prompt. Without it, imetape waits until output stops.
+  Use `--ready ''` for a program that prints nothing at the start.
 - `--quick` types a small part of the corpus. `--family`, `--profile` and `--case`
   select more exactly; `imetape list` shows the names.
 - `--decode json` reads the result as a JSON string, which is safest for emoji and
@@ -165,6 +166,7 @@ and [orca #70145](https://github.com/stablyai/orca/issues/70145).
   printed result or a result file.
 - A write is not always one read. imetape waits for each write to be read, but a
   program that reads one byte at a time sees no bursts at all.
+- Tested on Linux only so far; the macOS code paths have not been run yet.
 - A process that starts its own session can outlive the test.
 
 ## Related projects

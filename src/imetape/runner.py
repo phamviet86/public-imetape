@@ -104,7 +104,7 @@ class Runner:
 
     def _wait_ready(self, session: Session) -> None:
         o = self.options
-        pattern = re.compile(o.ready, re.M) if o.ready else None
+        pattern = re.compile(o.ready, re.M) if o.ready is not None else None
         end = time.monotonic() + o.ready_timeout
         while time.monotonic() < end:
             quiet = not session.pump(o.idle)
@@ -221,7 +221,8 @@ class Runner:
             self._stop()
         else:
             result.actual = got
-            judged = got.rstrip("\r\n") if enter_again else got
+            # An Enter kept as text sits where the cursor was, maybe mid-line.
+            judged = re.sub("[\r\n]", "", got) if enter_again else got
             for choice, text in result.accepted.items():
                 if same_text(judged, text):
                     result.status = OK

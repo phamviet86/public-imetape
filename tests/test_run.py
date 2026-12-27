@@ -86,15 +86,21 @@ class CorrectProgramTest(unittest.TestCase):
                       ["sh", "-c", script], ["--expect-regex", "RESULT=(.*)"])
         self.assertEqual(code, 0)
 
+    def test_program_without_a_prompt(self):
+        code, _ = run(["--ready", "", "--case", "zh-hello", "--profile", "fused"],
+                      ["sh", "-c", "read -r x; echo \"RESULT=$x\""], ["--expect-regex", "RESULT=(.*)"])
+        self.assertEqual(code, 0)
+
     def test_another_normalization_form_is_not_corruption(self):
         code, report = run(["--case", "vi-word-chao", "--profile", "split"], broken("decomposes"))
         self.assertEqual(code, 0)
         self.assertIn("normalization", report["results"][-1]["reason"])
 
     def test_paste_heuristic_is_reported_as_a_choice(self):
-        code, report = run(["--reuse", "--case", "ko-word", "--profile", "with-enter"],
-                           broken("paste-aware"))
-        self.assertEqual((code, report["choices"]), (0, {"enter-not-submitted": 1}))
+        for bug in ("paste-aware", "enter-as-text"):
+            code, report = run(["--reuse", "--case", "ko-word", "--case", "ko-mid-line", "--profile",
+                                "with-enter"], broken(bug))
+            self.assertEqual((code, report["choices"]), (0, {"enter-not-submitted": 2}), bug)
 
 
 class BrokenProgramTest(unittest.TestCase):

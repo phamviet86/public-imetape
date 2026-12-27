@@ -85,7 +85,8 @@ def text_summary(results: list[Result]) -> str:
     profiles = list(dict.fromkeys(c["profile"] for c in summary(results) if c["profile"] != "control"))
     rows = ["Correct / typed" + (" (? = some could not be tested)" if any(
         r.status == UNTESTED for r in results) else "")]
-    rows.append(" " * 12 + "".join(f"{p:>{len(p) + 2}}" for p in profiles))
+    if profiles:
+        rows.append(" " * 12 + "".join(f"{p:>{len(p) + 2}}" for p in profiles))
     for family, cells in table.items():
         if family == "control":
             rows.append(f"{family:<12}  {cells['control']}")
