@@ -34,12 +34,21 @@ def imetape(*args, env=ENV):
                           capture_output=True, text=True, env=env, timeout=600)
 
 
-def run(options, command, read=READ, env=ENV):
-    done = imetape("run", *BASE, *read, "--json", "-", *options, "--", *command, env=env)
-    try:
-        return done.returncode, json.loads(done.stdout)
-    except ValueError:
-        raise AssertionError(done.stdout + done.stderr) from None
+def run(options, command, read=READ, env=ENV, retries=10):
+    """Run imetape and return its exit code and JSON report.
+
+    A busy machine can pause inside a character; imetape then refuses to judge.
+    Only such runs are repeated, because they say nothing about the program.
+    """
+    for _ in range(retries + 1):
+        done = imetape("run", *BASE, *read, "--json", "-", *options, "--", *command, env=env)
+        try:
+            report = json.loads(done.stdout)
+        except ValueError:
+            raise AssertionError(done.stdout + done.stderr) from None
+        if not any("this machine paused" in (r["reason"] or "") for r in report["results"]):
+            break
+    return done.returncode, report
 
 
 def alive(pid):
