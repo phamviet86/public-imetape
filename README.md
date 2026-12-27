@@ -186,6 +186,9 @@ and [orca #70145](https://github.com/stablyai/orca/issues/70145).
 - An error that a program meets later than a tenth of a second after a right answer is
   not seen for that text.
 - A process that starts its own session can outlive the test.
+- `midchar` and `random` pause at most about 30 ms inside a character. A program that gives
+  up sooner, or on a slow connection, is not covered. Longer pauses make a wrong answer
+  "untested".
 
 ## Related projects
 
