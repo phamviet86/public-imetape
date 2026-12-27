@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from .editor import same_text, simulate
+from .editor import TAPE_CONTROLS, check_input, same_text, simulate
 from .model import type_text
 from .profiles import PASTE_END, PASTE_START, PROFILES, chunks
 
@@ -70,14 +71,16 @@ class Case:
             out = [(PASTE_START + self.text + PASTE_END).encode()]
             out += [backspace.encode()] * self.backspaces
         else:
-            out = chunks(self.events(method, backspace), profile, seed)
-        if profile == "with-enter":
-            out[-1] += submit
+            # The case id is part of the seed, so that a case gives the same
+            # bytes whichever other cases are selected.
+            out = chunks(self.events(method, backspace), profile, f"{seed}/{self.id}")
         # The rest of the line is plain typing, then the cursor goes back.
         setup = list(self.before + self.after) + [LEFT] * len(self.after)
         out = [s.encode() for s in setup] + out
         if simulate(out) not in self.accepted.values():
-            raise AssertionError(f"wrong byte stream for case {self.id}, {profile}")
+            raise ValueError(f"cannot type {self.text!r} with profile {profile}")
+        if profile == "with-enter":
+            out[-1] += submit
         return out
 
 
@@ -98,6 +101,23 @@ class Tape:
     origin: str  # "captured" or "synthetic"
     reads: list[bytes]
     tool: str = ""
+    submit: bytes = b""  # the submit sequence, if the last read ends with it
+
+    def check(self) -> None:
+        """Raise ValueError unless the reads give the text and nothing else."""
+        if self.origin not in ("captured", "synthetic"):
+            raise ValueError("origin must be 'captured' or 'synthetic'")
+        check_text(self.text)
+        reads = list(self.reads)
+        if self.submit:
+            if not reads or not reads[-1].endswith(self.submit):
+                raise ValueError("the last read does not end with submit_hex")
+            reads[-1] = reads[-1].removesuffix(self.submit)
+        if not any(reads):
+            raise ValueError("there is nothing to type")
+        check_input(reads, TAPE_CONTROLS)
+        if not same_text(simulate(reads), self.text):
+            raise ValueError(f"the bytes do not give the text {self.text!r}")
 
     def to_json(self) -> str:
         data = {
@@ -105,23 +125,32 @@ class Tape:
             "origin": self.origin,
             "tool": self.tool,
             "text": self.text,
+            "submit_hex": self.submit.hex(),
             "reads_hex": [r.hex() for r in self.reads],
         }
         return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
+def check_text(text: str) -> None:
+    if not text:
+        raise ValueError("the text is empty")
+    if any(unicodedata.category(c) in ("Cc", "Cs") for c in text):
+        raise ValueError("the text must be one line without control characters")
+
+
 def load_tape(path: str) -> Tape:
     """Read a tape and check that its bytes really give its text."""
-    data = json.loads(Path(path).read_text("utf-8"))
-    if not isinstance(data, dict) or data.get("format") != TAPE_FORMAT:
-        raise ValueError(f"{path}: not an {TAPE_FORMAT} file")
     try:
-        reads = [bytes.fromhex(r) for r in data["reads_hex"]]
-        tape = Tape(data["text"], data["origin"], reads, data.get("tool", ""))
-    except (KeyError, TypeError, ValueError) as error:
-        raise ValueError(f"{path}: bad tape: {error!r}") from error
-    if tape.origin not in ("captured", "synthetic"):
-        raise ValueError(f"{path}: origin must be 'captured' or 'synthetic'")
-    if not same_text(simulate(reads), tape.text):
-        raise ValueError(f"{path}: the bytes do not give the text {tape.text!r}")
+        data = json.loads(Path(path).read_text("utf-8"))
+        if not isinstance(data, dict) or data.get("format") != TAPE_FORMAT:
+            raise ValueError(f"not an {TAPE_FORMAT} file")
+        strings = [data.get(k, "") for k in ("text", "origin", "tool", "submit_hex")]
+        hexes = data.get("reads_hex")
+        if not isinstance(hexes, list) or not all(isinstance(x, str) for x in strings + hexes):
+            raise ValueError("a field is missing or has the wrong type")
+        text, origin, tool, submit = strings
+        tape = Tape(text, origin, [bytes.fromhex(r) for r in hexes], tool, bytes.fromhex(submit))
+        tape.check()
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
     return tape

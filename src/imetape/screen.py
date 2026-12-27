@@ -35,7 +35,7 @@ class Screen:
         self.replies: list[bytes] = []  # answers owed to the program
         self.plain = ""  # printed text without escape codes, in arrival order
         self.bracketed_paste = False
-        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
         self._pending = ""
         self._last = " "
         self._other: tuple | None = None

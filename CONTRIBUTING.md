@@ -29,7 +29,8 @@ Keep it safe:
 
 - **Type only the sample text. Never type passwords, names, messages or other
   private text.** `record` saves nothing if the keys do not spell the sample text,
-  but the bytes include every correction you made, so read the file first.
+  but the bytes include every correction you made, so read the preview and the file
+  first. Recording stops at the first Enter; what follows is dropped.
 - Record it yourself. Do not copy captures from other projects unless their licence
   clearly allows it, and then name the source and the licence.
 - By contributing you agree to publish the capture under the MIT licence.

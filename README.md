@@ -68,6 +68,9 @@ result. Other useful options:
   select more exactly; `imetape list` shows the names.
 - `--decode json` reads the result as a JSON string, which is safest for emoji and
   invisible characters.
+- `--stable 2` for a program that draws slowly. A wrong answer counts only if it stays
+  unchanged this long (default 1 second); until then imetape keeps watching.
+- `--submit ':send\r'` for a program that needs more than Enter.
 - `--backspace 0x08` for programs that expect Ctrl-H.
 - `imetape bytes 'chào' --method telex --profile marker` prints the bytes of a case.
 
@@ -82,9 +85,11 @@ result. Other useful options:
 | --- | --- |
 | 0 | every text came back correct |
 | 1 | at least one text was corrupted |
-| 2 | imetape could not test: wrong options, a crash, a hang, no result, or plain ASCII already failed |
+| 2 | imetape could not test: wrong options, a crash, a hang, no clear answer, or plain ASCII already failed |
 
-A crash or an unreadable result is never counted as a pass or as a corruption.
+When in doubt, the verdict is "untested". That includes a program that ends with an
+error right after its answer, a line that never ends, several different answers, and an
+answer that is not valid UTF-8. The report keeps what was seen as evidence.
 `--json FILE` and `--junit FILE` write reports.
 
 ## What it types
@@ -108,13 +113,21 @@ A **profile** is the way the bytes are cut into writes: `split`, `fused`, `midch
 tools send). All profiles are **synthetic**: we generate them from descriptions in
 public issues. None is a recording.
 
+Some of the input is a stress case, not what input methods typically send: `midchar`
+and `random` cut the bytes in places that a real terminal rarely does, and Korean input
+methods normally commit whole syllables, not conjoining jamo. Terminals and networks
+are allowed to deliver such input, so a program should survive it, but a failure there
+matters less than one with `fused` or `with-enter`.
+
 Some behaviour is a design choice, not a bug. imetape accepts it and tells you
 which choice your program makes:
 
 - `code-point` or `grapheme`: what one backspace deletes. Unicode allows both
   ([UAX #29](https://www.unicode.org/reports/tr29/)).
 - `enter-not-submitted`: Enter in one read with text is kept as text, as many
-  programs do to recognize a paste. The text itself must still be intact.
+  programs do to recognize a paste. The text itself must still be intact, with at most
+  that one Enter in it.
+- `enter-included`: the answer is right but carries the Enter that submitted it.
 
 ## How it works
 
@@ -122,7 +135,9 @@ which choice your program makes:
    longest common prefix of the old and the new word, sends one backspace for each
    character after it, and then the new ending.
 2. The profile cuts the bytes into writes. After each write imetape waits until
-   the program has read it, so that two writes do not become one read.
+   the program has read it, so that two writes do not become one read. A program that
+   leaves line editing to the kernel (canonical mode) gets whole lines whatever the
+   profile says; the report then notes that the profiles are only attempted.
 3. A plain ASCII text goes first. If that fails, the setup is wrong and the run
    ends with status 2.
 4. The result is compared with every accepted text. Text that differs only in
@@ -144,7 +159,8 @@ Public reports of this kind of problem:
 - Chinese: [hermes-agent #86761](https://github.com/NousResearch/hermes-agent/pull/86761),
   text lost when it arrives together with Return.
 - Japanese: [ink #759](https://github.com/vadimdemedes/ink/issues/759), text lost when
-  one commit arrives as several reads.
+  one commit arrives as several reads in the same tick. imetape leaves 30 ms between
+  writes, so it does not reproduce that timing.
 
 We link these reports; we did not test those programs. Some problems are in the
 terminal instead, before any byte reaches the program, and imetape cannot reproduce
@@ -158,7 +174,8 @@ and [orca #70145](https://github.com/stablyai/orca/issues/70145).
 - No composition events of macOS, Windows, Wayland, X11 or a browser.
 - No Windows support.
 - The Vietnamese model types ordinary syllables. It has no spell check, no undo by
-  pressing a key twice, and rejects words it cannot type (for example `thuở`).
+  pressing a key twice, and rejects words it cannot type (for example `thuở`). Plain
+  ASCII words are literal input: `aa` stays `aa`, where a real Telex tool gives `â`.
 - Input is sent as plain text, also when the program turns on the Kitty keyboard
   protocol.
 - The built-in terminal emulator is small. `imetape/screen.py` lists what it
@@ -166,7 +183,8 @@ and [orca #70145](https://github.com/stablyai/orca/issues/70145).
   printed result or a result file.
 - A write is not always one read. imetape waits for each write to be read, but a
   program that reads one byte at a time sees no bursts at all.
-- Tested on Linux only so far; the macOS code paths have not been run yet.
+- An error that a program meets later than a tenth of a second after a right answer is
+  not seen for that text.
 - A process that starts its own session can outlive the test.
 
 ## Related projects

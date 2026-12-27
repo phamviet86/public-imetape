@@ -2,7 +2,8 @@
 
 The model covers ordinary Vietnamese syllables typed with Telex or VNI on a
 tool that outputs precomposed (NFC) Unicode. It is not a full input method: it
-has no spell check, no undo by pressing a key twice, and no macros. A word it
+has no spell check, no undo by pressing a key twice, and no macros. Words that
+are plain ASCII are literal input: the tool is treated as switched off. A word it
 cannot type is rejected with ModelError, never approximated.
 
 Correction rule ("shortest suffix"): when a key changes letters that are
@@ -53,6 +54,7 @@ class Step:
     after: str
     backspaces: int
     insert: str
+    literal: bool = False  # typed as is, as if the tool were switched off
 
     @property
     def is_burst(self) -> bool:
@@ -209,8 +211,9 @@ def correction(before: str, after: str) -> tuple[int, str]:
 def type_word(word: str, method: str, tone_key: str = "end") -> list[Step]:
     """Steps for one word. The tone placement is taken from the spelling."""
     if word.isascii():
-        # No accents: typed as is, as if the tool had nothing to do.
-        return [Step(c, word[:i], word[: i + 1], 0, c) for i, c in enumerate(word)]
+        # Literal input. A real tool in Telex mode turns "aa" into "â"; to get
+        # plain "aa" people switch it off, or press the key once more.
+        return [Step(c, word[:i], word[: i + 1], 0, c, literal=True) for i, c in enumerate(word)]
     keys = word_keys(word, method, tone_key)
     for placement in ("old", "new"):
         states = screens(keys, method, placement)
@@ -246,5 +249,5 @@ def type_text(text: str, method: str, tone_key: str = "end") -> list[Step]:
         if char != "\0":
             if not (char.isascii() and char.isprintable()):
                 raise ModelError(f"unsupported character {char!r}")
-            steps.append(Step(char, "", char, 0, char))
+            steps.append(Step(char, "", char, 0, char, literal=True))
     return steps

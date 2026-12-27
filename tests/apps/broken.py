@@ -42,7 +42,7 @@ while data := os.read(0, 4096):
     if bug == "hang" and beyond_ascii:
         time.sleep(60)
     if bug == "crash" and beyond_ascii:
-        os.kill(os.getpid(), signal.SIGSEGV)
+        os.kill(os.getpid(), signal.SIGKILL)
     if bug == "silent":
         continue
     if bug == "paste-aware" and len(data) > 1 and data.endswith(b"\r"):
@@ -59,10 +59,37 @@ while data := os.read(0, 4096):
             reads = []
         continue
     for text in line.feed(data):
+        accented = not text.isascii()
+        if accented and bug in ("answers-then-dies", "answers-then-fails"):
+            say("\r\nRESULT=" + json.dumps(text) + "\r\n")
+            if bug == "answers-then-dies":
+                os.kill(os.getpid(), signal.SIGKILL)
+            os._exit(3)
+        if accented and bug == "slow-answer":
+            time.sleep(1.8)
+        if accented and bug == "two-parts":
+            say("\r\nTEXT=" + text[0])
+            time.sleep(0.3)
+            say(text[1:] + "\r\n")
+        if accented and bug == "two-answers":
+            say("\r\nRESULT=" + json.dumps(text[0]) + "\r\n")
+        if accented and bug == "invalid-utf8":
+            sys.stdout.flush()
+            os.write(1, b"\r\nTEXT=" + text.encode()[:-1] + b"\r\n")
+        if bug == "invalid-utf8-file":
+            with open(os.environ["IMETAPE_RESULT_FILE"], "ab") as out:
+                out.write((text.encode()[:-1] if accented else text.encode()) + b"\n")
+        if accented and bug == "adds-line-breaks":
+            text = text[0] + "\r\r\r" + text[1:]
+        if text.isascii():
+            say("\r\nTEXT=" + text + "\r\n")
         if bug == "bad-ascii":
             text = text.upper()
         if bug == "decomposes":
             import unicodedata
             text = unicodedata.normalize("NFD", text)
         say("\r\nRESULT=" + json.dumps(text) + "\r\n")
+    if bug == "late-redraw" and not line.text.isascii():
+        say("\r\x1b[K> " + line.text[0])
+        time.sleep(0.4)
     say(f"\r\x1b[K> {line.text}")

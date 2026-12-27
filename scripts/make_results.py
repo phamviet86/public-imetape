@@ -77,6 +77,7 @@ def test(component):
     with tempfile.NamedTemporaryFile(suffix=".json") as out:
         done = subprocess.run(
             [sys.executable, "-m", "imetape", "run", "--reuse", "--decode", "json", *options,
+             "--timeout", "2", "--stable", "0.5",
              "--json", out.name, "--", *command],
             cwd=ROOT, env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "src")},
             capture_output=True, text=True)
@@ -127,7 +128,8 @@ def main():
         "Written by `scripts/make_results.py`; do not edit.", "",
         f"- Date: {datetime.now(timezone.utc):%Y-%m-%d}",
         f"- imetape {reports[0]['version']}, {platform.system()} {platform.machine()}, "
-        "whole corpus, all profiles, Telex",
+        "whole corpus, all profiles, Telex, `--timeout 2 --stable 0.5`",
+        "- The random profile uses seed 0, so `imetape run --case <id> --profile random` sends the same bytes.",
         "- Every profile is **synthetic**: made from the typing model and the corpus, not recorded.",
         "- Each row describes one version of a component inside our small host app in `examples/`. It says "
         "nothing about programs that use the component in another way.",

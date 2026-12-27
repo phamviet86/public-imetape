@@ -49,7 +49,7 @@ def _cut_inside(text: str) -> list[bytes]:
     return [data]
 
 
-def chunks(events: list[str], profile: str, seed: int = 0) -> list[bytes]:
+def chunks(events: list[str], profile: str, seed: int | str = 0) -> list[bytes]:
     """Byte strings to write, one write per item.
 
     "with-enter" and "paste" need more than the events; see cases.py.

@@ -38,6 +38,7 @@ python3 -m venv examples/.venv && examples/.venv/bin/pip install -r examples/req
 ## Rules
 
 - "Corrupted" needs a result that was read. Everything else that fails is "untested".
+  A false accusation is the worst defect of this tool.
 - The reference apps must pass every case. If one fails, suspect the harness first.
 - `Case.reads` checks each byte stream against the correct simulated editor. Keep it so.
 - Label every profile and tape `synthetic` or `captured`. Never add a copied capture

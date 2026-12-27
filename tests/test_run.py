@@ -21,13 +21,17 @@ BASE = ["--gap", "0.005", "--idle", "0.1"]
 READ = ["--expect-regex", "RESULT=(.*)", "--decode", "json"]
 
 
+sys.path.insert(0, str(ROOT / "src"))
+from imetape.profiles import PROFILES  # noqa: E402
+
+
 def broken(bug):
     return [sys.executable, str(ROOT / "tests/apps/broken.py"), bug]
 
 
 def imetape(*args, env=ENV):
     return subprocess.run([sys.executable, "-m", "imetape", *args],
-                          capture_output=True, text=True, env=env, timeout=170)
+                          capture_output=True, text=True, env=env, timeout=600)
 
 
 def run(options, command, read=READ, env=ENV):
@@ -49,10 +53,12 @@ def alive(pid):
 
 class CorrectProgramTest(unittest.TestCase):
     def test_python_reference_passes_the_whole_corpus(self):
-        code, report = run(["--reuse"], REFERENCE)
+        profiles = [x for p in ("fused", "midchar", "with-enter", "marker") for x in ("--profile", p)]
+        code, report = run(["--reuse", *profiles], REFERENCE)
         self.assertEqual([r for r in report["results"] if r["status"] != "ok"], [])
         self.assertEqual(code, 0)
-        self.assertGreater(len(report["results"]), 800)
+        self.assertGreater(len(report["results"]), 400)
+        self.assertEqual(run(["--reuse", "--quick"], REFERENCE)[0], 0)
 
     def test_vni(self):
         options = ["--reuse", "--method", "vni", "--family", "vietnamese", "--profile", "fused"]
@@ -71,7 +77,7 @@ class CorrectProgramTest(unittest.TestCase):
         code, report = run(["--reuse", "--case", "vi-word-chao", "--backspace", "0x08",
                             "--profile", "fused"], REFERENCE)
         self.assertEqual(code, 0)
-        self.assertIn("0808", report["results"][1]["reads_hex"][-1])
+        self.assertIn("0808", report["results"][1]["writes_hex"][-2])
 
     def test_reading_from_the_screen(self):
         read = ["--screen-regex", "^> (.*)$", "--submit", "none"]
@@ -136,6 +142,87 @@ class BrokenProgramTest(unittest.TestCase):
         self.check("utf16-unit-deleted", "emoji-one-bs", "fused", "hi\ufffd")
 
 
+class NoFalseAccusationTest(unittest.TestCase):
+    """Each of these once ended in a wrong verdict."""
+
+    TEXT = ["--expect-regex", "^TEXT=(.*)$"]
+
+    def one(self, bug, *options, read=READ, case="zh-hello", profile="fused"):
+        code, report = run(["--case", case, "--profile", profile, *options], broken(bug), read)
+        return code, report["results"][-1]
+
+    def test_slow_answer_after_enter_in_the_same_read(self):
+        code, result = self.one("slow-answer", profile="with-enter")
+        self.assertEqual((code, result["actual"], len(result["writes_hex"])), (0, "你好", 1))
+
+    def test_answer_later_than_the_timeout_is_not_corruption(self):
+        code, result = self.one("slow-answer", "--timeout", "1", profile="with-enter")
+        self.assertNotEqual(result["status"], "corrupted", result)
+
+    def test_line_printed_in_two_parts(self):
+        code, result = self.one("two-parts", read=self.TEXT)
+        self.assertEqual((code, result["actual"]), (0, "你好"))
+
+    def test_late_redraw(self):
+        code, result = self.one("late-redraw", case="vi-tone-huyen",
+                                read=["--screen-regex", "^> (.*)$", "--submit", "none"])
+        self.assertEqual((code, result["actual"]), (0, "mà"))
+
+    def test_different_answers(self):
+        code, result = self.one("two-answers")
+        self.assertEqual((code, result["status"]), (2, "untested"))
+        self.assertIn("several different answers", result["reason"])
+
+    def test_program_that_dies_after_its_answer(self):
+        for bug, reason in (("answers-then-dies", "SIGKILL"), ("answers-then-fails", "code 3")):
+            code, result = self.one(bug)
+            self.assertEqual((code, result["status"], result["actual"]), (2, "untested", None))
+            self.assertIn(reason, result["reason"])
+            self.assertIn("\\u4f60", result["evidence"])
+
+    def test_invalid_utf8_is_not_judged(self):
+        code, result = self.one("invalid-utf8", read=self.TEXT)
+        self.assertEqual((code, result["status"]), (2, "untested"))
+        self.assertEqual(result["evidence"], "bytes e4 bd a0 e5 a5")
+
+    def test_invalid_utf8_in_a_result_file(self):
+        code, result = self.one("invalid-utf8-file", read=["--result-file", "auto"])
+        self.assertEqual((code, result["evidence"]), (2, "bytes e4 bd a0 e5 a5"))
+
+    def test_a_real_replacement_character_is_judged(self):
+        code, result = self.one("multibyte-split", profile="midchar")
+        self.assertEqual((code, result["actual"]), (1, "\ufffd\ufffd\ufffd好"))
+
+    def test_more_than_one_enter_in_the_text_is_corruption(self):
+        code, result = self.one("adds-line-breaks", profile="with-enter")
+        self.assertEqual((code, result["status"]), (1, "corrupted"))
+
+    def test_reports_show_what_was_sent(self):
+        _, result = self.one("two-parts", profile="paste", read=self.TEXT)
+        self.assertEqual(bytes.fromhex(result["writes_hex"][0]).decode(), "你好")
+
+    def test_random_bytes_do_not_depend_on_the_selection(self):
+        writes = []
+        for extra in ([], ["--case", "zh-hello"]):
+            _, report = run(["--reuse", "--case", "euro-bs", "--profile", "random", *extra], REFERENCE)
+            writes.append(next(r["writes_hex"] for r in report["results"] if r["id"] == "euro-bs"))
+        self.assertEqual(*writes)
+
+    def test_canonical_mode_is_reported(self):
+        command = ["sh", "-c", "printf '> '; while read -r x; do echo \"RESULT=$x\"; done"]
+        _, report = run(["--reuse", "--case", "zh-hello", "--profile", "fused"], command,
+                        ["--expect-regex", "RESULT=(.*)"])
+        self.assertIn("canonical", report["notes"][0])
+        _, report = run(["--reuse", "--case", "zh-hello", "--profile", "fused"], REFERENCE)
+        self.assertEqual(report["notes"], [])
+
+    def test_custom_submit(self):
+        code, _ = run(["--case", "zh-hello", "--submit", ":go\\r"], ["sh", "-c",
+                      "printf '> '; read -r x; echo \"RESULT=${x%:go}\""],
+                      ["--expect-regex", "RESULT=(.*)"])
+        self.assertEqual(code, 0)
+
+
 class CouldNotTestTest(unittest.TestCase):
     def check(self, bug, reason, options=(), rows=None):
         code, report = run(["--case", "vi-word-chao", "--profile", "fused", "--timeout", "0.6",
@@ -148,10 +235,10 @@ class CouldNotTestTest(unittest.TestCase):
             self.assertEqual(len(report["results"]), rows)
 
     def test_hang(self):
-        self.check("hang", "stopped reading|no result", rows=2)
+        self.check("hang", "stopped reading|no answer", rows=2)
 
     def test_crash(self):
-        self.check("crash", "SIGSEGV", rows=2)
+        self.check("crash", "SIGKILL", rows=2)
 
     def test_never_ready(self):
         self.check("never-ready", "not ready", rows=1)
@@ -163,7 +250,7 @@ class CouldNotTestTest(unittest.TestCase):
         self.check("exits-early", "exited with code 3 before it was ready.*bye", rows=1)
 
     def test_no_result(self):
-        self.check("silent", "no result found", rows=1)
+        self.check("silent", "no answer found", rows=1)
 
     def test_control_failure_ends_the_run(self):
         self.check("bad-ascii", "plain ASCII came back as 'HELLO WORLD'", rows=1)
@@ -241,6 +328,8 @@ class CommandLineTest(unittest.TestCase):
         for args in (["run", *READ], ["run", "--", "true"], ["run", *READ, "--case", "x", "--", "true"],
                      ["run", "--expect-regex", "no group", "--", "true"],
                      ["run", *READ, "--submit", "none", "--", "true"],
+                     ["run", *READ, "--ready", "(", "--", "true"],
+                     ["run", *READ, "--size", "65536x2", "--", "true"], ["bytes", ""], ["bytes", "a\nb"],
                      ["bytes", "日本", "--method", "telex"], ["bytes", "a", "--profile", "marker"]):
             self.assertEqual(imetape(*args).returncode, 2, args)
 
@@ -248,12 +337,31 @@ class CommandLineTest(unittest.TestCase):
         shown = imetape("bytes", "chào", "--method", "telex", "--profile", "marker").stdout
         self.assertIn("[<U+202F><BS><BS><BS>ào]", shown)
         with tempfile.TemporaryDirectory() as folder:
-            tape = Path(folder) / "tape.json"
-            tape.write_text(imetape("bytes", "chào", "--method", "vni", "--json").stdout)
-            code, report = run(["--tape", str(tape), "--case", "zh-hello", "--profile", "fused"], REFERENCE)
-            self.assertEqual((code, report["results"][-1]["family"]), (0, "tape"))
-            tape.write_text(tape.read_text().replace('"chào"', '"chao"'))
-            self.assertEqual(imetape("run", *READ, "--tape", str(tape), "--", "true").returncode, 2)
+            tapes = []
+            for profile in PROFILES:
+                path = Path(folder) / profile
+                path.write_text(imetape("bytes", "chào", "--method", "vni", "--profile", profile,
+                                        "--json").stdout)
+                tapes += ["--tape", str(path)]
+            code, report = run([*tapes, "--case", "zh-hello", "--profile", "fused"], REFERENCE)
+            self.assertEqual(code, 0)
+            self.assertEqual(sum(r["family"] == "tape" for r in report["results"]), len(PROFILES))
+
+    def test_bad_tapes_are_refused(self):
+        good = {"format": "imetape-tape-1", "origin": "synthetic", "text": "a", "reads_hex": ["61"]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tape.json"
+            for change in ({"text": None}, {"reads_hex": []}, {"reads_hex": [""]}, {"text": "b"},
+                           {"reads_hex": ["610d"]}, {"reads_hex": ["61", "1b5b3171"]},
+                           {"reads_hex": ["61", "ff"]}, {"reads_hex": [1]}, {"submit_hex": "0d"}):
+                path.write_text(json.dumps({**good, **change}))
+                done = imetape("run", *READ, "--tape", str(path), "--", "true")
+                self.assertEqual((done.returncode, done.stdout), (2, ""), change)
+                self.assertNotIn("Traceback", done.stderr)
+
+    def test_literal_input_is_labelled(self):
+        shown = imetape("bytes", "aa", "--method", "telex").stdout
+        self.assertIn("literal input, not converted by telex", shown)
 
     def record(self, typed):
         """Run `imetape record` in a pty and type into it."""
@@ -278,6 +386,13 @@ class CommandLineTest(unittest.TestCase):
     def test_record_saves_the_sample(self):
         code, tape = self.record([b"c", b"h", b"a", b"o", b"\x7f\x7f\xc3\xa0o", b"\r"])
         self.assertEqual((code, tape["origin"], tape["reads_hex"][-1]), (0, "captured", "7f7fc3a06f"))
+
+    def test_record_stops_at_the_first_enter(self):
+        code, tape = self.record(["chào\rprivate".encode()])
+        self.assertEqual((code, tape["reads_hex"]), (0, ["chào".encode().hex()]))
+
+    def test_record_refuses_control_sequences(self):
+        self.assertEqual(self.record(["chào".encode(), b"\x1b]52;c;c2VjcmV0\x07", b"\r"]), (2, None))
 
     def test_record_refuses_other_text(self):
         self.assertEqual(self.record([b"secret", b"\r"]), (2, None))

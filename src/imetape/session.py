@@ -21,6 +21,10 @@ IUTF8 = 0x4000  # same value on Linux and macOS; not in every termios module
 class SessionError(Exception):
     """The program could not be driven, so there is no result to judge."""
 
+    def __init__(self, message: str, evidence: str = ""):
+        super().__init__(message)
+        self.evidence = evidence
+
 
 class Session:
     def __init__(
@@ -65,8 +69,16 @@ class Session:
         if code is None:
             return None
         if code < 0:
-            return f"program was killed by {signal.Signals(-code).name}"
+            try:
+                name = signal.Signals(-code).name
+            except ValueError:
+                name = f"signal {-code}"
+            return f"program was killed by {name}"
         return f"program exited with code {code}"
+
+    def failed(self) -> bool:
+        """True if the program has ended with an error."""
+        return self.process.poll() not in (None, 0)
 
     def pump(self, seconds: float) -> bool:
         """Wait up to `seconds` for output; return True if some arrived."""
@@ -75,7 +87,7 @@ class Session:
         try:
             data = os.read(self.master, 65536)
         except OSError as error:
-            if error.errno in (errno.EIO, errno.EAGAIN):
+            if error.errno in (errno.EIO, errno.EAGAIN, errno.ENXIO, errno.ENOTTY):
                 time.sleep(0.005)
                 return False
             raise
@@ -98,9 +110,22 @@ class Session:
         return False
 
     def unread(self) -> int:
-        """Bytes the program has not read yet, as far as the kernel tells."""
-        raw = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
+        """Bytes the program has not read yet, as far as the kernel tells.
+
+        In canonical mode this is 0 until the line is complete.
+        """
+        try:
+            raw = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
+        except OSError:  # macOS revokes the terminal when the program ends
+            return 0
         return struct.unpack("i", raw)[0]
+
+    def canonical(self) -> bool:
+        """True if the kernel collects and edits whole lines."""
+        try:
+            return bool(termios.tcgetattr(self.slave)[3] & termios.ICANON)
+        except termios.error:
+            return False
 
     def _write(self, data: bytes, timeout: float) -> None:
         end = time.monotonic() + timeout
@@ -113,6 +138,9 @@ class Session:
                     data = data[os.write(self.master, data) :]
                 except BlockingIOError:
                     time.sleep(0.005)
+                except OSError as error:
+                    ended = self.exit_text() or f"terminal closed: {error}"
+                    raise SessionError(ended + " while text was being typed") from error
 
     def send(self, data: bytes, gap: float, timeout: float) -> None:
         """Write one chunk, wait `gap`, then wait until it has been read.

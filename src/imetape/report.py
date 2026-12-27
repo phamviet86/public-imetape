@@ -15,6 +15,12 @@ from .runner import CORRUPTED, OK, UNTESTED, Result, exit_code
 _NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
+CANONICAL_NOTE = (
+    "the program reads whole lines (canonical mode). The kernel edits and joins the input, so "
+    "the profiles describe attempted write boundaries, not reads."
+)
+
+
 def visible(text: str) -> str:
     """Quote text and show invisible and combining characters as escapes."""
     out = []
@@ -59,7 +65,8 @@ def line(result: Result) -> str:
     if result.status == CORRUPTED:
         hint = f"  looks like: {', '.join(result.looks_like)}" if result.looks_like else ""
         return f"CORRUPTED  {where} expected {expected} got {visible(result.actual or '')}{hint}"
-    return f"UNTESTED   {where} {result.reason}"
+    seen = f"  saw: {result.evidence}" if result.evidence else ""
+    return f"UNTESTED   {where} {result.reason}{seen}"
 
 
 def summary(results: list[Result]) -> list[dict]:
@@ -95,6 +102,8 @@ def text_summary(results: list[Result]) -> str:
                 f"{cells.get(p, '-'):>{len(p) + 2}}" for p in profiles))
     if made := choices(results):
         rows.append("Accepted design choices: " + ", ".join(f"{k} ({n})" for k, n in made.items()))
+    if any(r.canonical for r in results):
+        rows.append("Note: " + CANONICAL_NOTE)
     for bug in sorted({b for r in results for b in r.looks_like}):
         rows.append(f"{bug}: {BUGS[bug]}")
     code = exit_code(results)
@@ -108,8 +117,8 @@ def text_summary(results: list[Result]) -> str:
 def to_json(results: list[Result], command: list[str]) -> str:
     items = []
     for r in results:
-        item = {k: v for k, v in vars(r).items() if k != "reads"}
-        item["reads_hex"] = [x.hex() for x in r.reads]
+        item = {k: v for k, v in vars(r).items() if k != "writes"}
+        item["writes_hex"] = [x.hex() for x in r.writes]
         items.append(item)
     data = {
         "tool": "imetape",
@@ -118,6 +127,7 @@ def to_json(results: list[Result], command: list[str]) -> str:
         "exit_code": exit_code(results),
         "summary": summary(results),
         "choices": choices(results),
+        "notes": [CANONICAL_NOTE] if any(r.canonical for r in results) else [],
         "results": items,
     }
     text = json.dumps(data, ensure_ascii=False, indent=2)
@@ -152,8 +162,9 @@ def to_junit(results: list[Result]) -> str:
             if r.status == OK:
                 continue
             tag = "failure" if r.status == CORRUPTED else "error"
-            message = re.sub(" +", " ", line(r)) if r.status == CORRUPTED else r.reason
+            message = re.sub(" +", " ", line(r)) if r.status == CORRUPTED else (
+                r.reason + f"; saw: {r.evidence}" * bool(r.evidence))
             node = ET.SubElement(case, tag, {"message": clean(message), "type": r.status})
-            node.text = clean("writes: " + show_reads(r.reads))
+            node.text = clean("writes: " + (show_reads(r.writes) or "none"))
     ET.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

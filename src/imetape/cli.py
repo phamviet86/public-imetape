@@ -6,11 +6,12 @@ import argparse
 import re
 import signal
 import sys
+import traceback
 from importlib import resources
 from pathlib import Path
 
 from . import __version__
-from .cases import FAMILIES, Case, Tape, fits, load_corpus, load_tape
+from .cases import FAMILIES, Case, Tape, check_text, fits, load_corpus, load_tape
 from .editor import simulate
 from .model import METHODS, ModelError, type_text
 from .profiles import PROFILES
@@ -42,20 +43,24 @@ def _submit(value: str) -> bytes:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def _pattern(value: str) -> str:
+def _regex(value: str) -> str:
     try:
-        groups = re.compile(value).groups
-    except re.error as error:
+        re.compile(value)
+    except (re.error, OverflowError) as error:
         raise argparse.ArgumentTypeError(f"bad pattern: {error}") from error
-    if groups != 1:
+    return value
+
+
+def _pattern(value: str) -> str:
+    if re.compile(_regex(value)).groups != 1:
         raise argparse.ArgumentTypeError("needs exactly one (group) around the text")
     return value
 
 
 def _size(value: str) -> tuple[int, int]:
     match = re.fullmatch(r"(\d+)x(\d+)", value)
-    if not match or min(int(match[1]), int(match[2])) < 2:
-        raise argparse.ArgumentTypeError("must look like 120x40")
+    if not match or not all(2 <= int(n) <= 1000 for n in match.groups()):
+        raise argparse.ArgumentTypeError("must look like 120x40, from 2x2 to 1000x1000")
     return int(match[1]), int(match[2])
 
 
@@ -99,10 +104,11 @@ def build_parser() -> argparse.ArgumentParser:
     what.add_argument("--tape", action="append", metavar="FILE", default=[], help="also replay a tape")
     what.add_argument("--seed", type=int, default=0, help="for the random profile")
     drive = p.add_argument_group("driving the program")
-    drive.add_argument("--ready", metavar="RE", help="wait for this output; default: wait until output stops; '' if "
+    drive.add_argument("--ready", type=_regex, metavar="RE", help="wait for this output; default: wait until output stops; '' if "
                             "the program prints nothing at the start")
     drive.add_argument("--submit", type=_submit, default=b"\r", metavar="KEYS",
-                       help="enter (default), newline, none, or bytes such as '\\x04'")
+                       help="enter (default), newline, none, or any text or escapes to send, such "
+                            "as '\\x04' or ':send\\r'")
     drive.add_argument("--reuse", action="store_true",
                        help="keep one process while results are right; it must empty its input after "
                             "each submit")
@@ -110,7 +116,9 @@ def build_parser() -> argparse.ArgumentParser:
     drive.add_argument("--gap", type=_seconds, default=0.03, metavar="S", help="pause after each write")
     drive.add_argument("--idle", type=_seconds, default=0.3, metavar="S", help="quiet time that means ready")
     drive.add_argument("--ready-timeout", type=_seconds, default=15, metavar="S")
-    drive.add_argument("--timeout", type=_seconds, default=5, metavar="S", help="for each result")
+    drive.add_argument("--timeout", type=_seconds, default=5, metavar="S", help="for each answer")
+    drive.add_argument("--stable", type=_seconds, default=1, metavar="S",
+                       help="a wrong answer counts only if it stays unchanged this long")
     drive.add_argument("--size", type=_size, default=(120, 40), metavar="COLSxROWS")
     out = p.add_argument_group("reports")
     out.add_argument("--json", metavar="FILE", help="'-' writes JSON to stdout instead of text")
@@ -174,7 +182,7 @@ def _run(args: argparse.Namespace) -> int:
     options = Options(
         command, args.expect_regex, args.result_file, args.screen_regex, args.decode, args.ready,
         args.submit, args.reuse, args.backspace, args.gap, args.idle, args.ready_timeout,
-        args.timeout, args.seed, *args.size,
+        args.timeout, args.stable, args.seed, *args.size,
     )
     text = args.json != "-"
 
@@ -196,18 +204,23 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _bytes(args: argparse.Namespace) -> int:
+    check_text(args.text)
     typed = args.method != "commit"
     case = Case("bytes", "", [] if typed else [args.text], args.text if typed else "")
     if not fits(case, args.profile):
         raise UsageError(f"profile {args.profile} needs --method telex or vni")
     reads = case.reads(args.method, args.profile, chr(args.backspace), args.seed)
+    submit = b"\r" if args.profile == "with-enter" else b""
     if args.json:
-        sys.stdout.write(Tape(args.text, "synthetic", reads, f"{args.method} {args.profile}").to_json())
+        tape = Tape(args.text, "synthetic", reads, f"{args.method} {args.profile}", submit)
+        sys.stdout.write(tape.to_json())
         return 0
     if typed and args.profile != "paste":
         for step in type_text(args.text, args.method):
             sent = "<BS>" * step.backspaces + step.insert
-            print(f"key {step.key!r:<5} screen {step.after!r:<12} sends {sent}")
+            print(f"key {step.key!r:<5} screen {step.after!r:<12} sends {sent}" + "  (literal)" * step.literal)
+        if any(s.literal and s.key.isalpha() for s in type_text(args.text, args.method)):
+            print(f"note: plain ASCII words are literal input, not converted by {args.method}")
     print(f"writes: {show_reads(reads)}")
     print("hex:    " + " | ".join(r.hex(" ") for r in reads))
     print(f"result: {simulate(reads)}")
@@ -257,3 +270,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except KeyboardInterrupt:
         return 130
+    except Exception:  # a crash of imetape must not look like exit 1, corruption
+        traceback.print_exc()
+        return 2

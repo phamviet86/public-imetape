@@ -11,7 +11,7 @@ import codecs
 import re
 import unicodedata
 
-from .profiles import BACKSPACES, MARKER
+from .profiles import BACKSPACES, MARKER, PASTE_END, PASTE_START
 
 _TOKEN = re.compile(r"\x1b\[[0-9;?]*[@-~]|\x1bO.|.", re.S)
 
@@ -94,6 +94,18 @@ def simulate(reads: list[bytes], bug: str = "") -> str:
                     continue
             state = _apply(snapshot if bug == "stale-snapshot" else state, token)
     return state[0]
+
+
+def check_input(reads: list[bytes], controls: tuple[str, ...]) -> None:
+    """Refuse reads that hold anything but text, backspaces and `controls`."""
+    text = b"".join(reads).decode("utf-8")  # raises ValueError if it is not UTF-8
+    for token in _TOKEN.findall(text):
+        plain = len(token) == 1 and unicodedata.category(token) != "Cc"
+        if not plain and token not in controls and token not in ("\x7f", "\x08"):
+            raise ValueError(f"unexpected control sequence {token!r}")
+
+
+TAPE_CONTROLS = ("\x1b[C", "\x1b[D", PASTE_START, PASTE_END)
 
 
 def same_text(a: str, b: str) -> bool:
