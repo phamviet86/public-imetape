@@ -1,0 +1,10 @@
+{
+  "name": "imetape-host-inkjs-ui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ink": "8.0.0",
+    "@inkjs/ui": "2.0.0",
+    "react": "19.3.1"
+  }
+}

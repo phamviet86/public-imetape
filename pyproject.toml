@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imetape"
+version = "0.1.0"
+description = "Test whether a terminal program survives real-world non-ASCII keyboard input"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "phamviet86" }]
+keywords = ["terminal", "tui", "ime", "input-method", "unicode", "emoji", "cjk", "pty", "testing"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+imetape = "imetape.cli:main"
+
+[project.urls]
+Repository = "https://github.com/phamviet86/public-imetape"
+Issues = "https://github.com/phamviet86/public-imetape/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+imetape = ["corpus.json", "fix-guide.md"]
