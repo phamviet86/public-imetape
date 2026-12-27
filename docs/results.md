@@ -2,11 +2,6 @@
 
 Written by `scripts/make_results.py`; do not edit.
 
-One exception in this version: the first run paused about 90 ms inside a character in the
-`midchar` profile, and Bubble Tea drops half a character after about 50 ms. imetape no longer
-pauses there. Bubble Tea was run again in full, and `midchar` was checked again for the others
-with the same counts; their remaining numbers come from the run before that fix.
-
 - Date: 2026-12-27
 - imetape 0.1.0, Linux x86_64, whole corpus, all profiles, Telex, `--timeout 2 --stable 0.5`
 - The random profile uses seed 0, so `imetape run --case <id> --profile random` sends the same bytes.
@@ -149,7 +144,7 @@ Accepted design choices: code-point (60).
 
 | Family | split | fused | midchar | random | with-enter | paste | marker | marker-split |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| vietnamese | 56/56 | **1/56** | **54/56** | **19/56** | **5/56** | 56/56 | **0/56** | **3/56** |
+| vietnamese | 56/56 | **1/56** | **54/56** | **18/56** | **6/56** | 56/56 | **0/56** | **3/56** |
 | chinese | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | – | – |
 | japanese | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 | – | – |
 | korean | 8/8 | 8/8 | 8/8 | 8/8 | 8/8 | 8/8 | – | – |
@@ -166,10 +161,11 @@ One example for each family and suspected cause:
 | split | emoji-zwj | "👩\u200d💻" | "👩💻" | format-character-dropped |
 | fused | vi-tone-sac | "má" | "ma" | mixed-read-dropped, backspaces-applied-last |
 | fused | vi-tone-before-end | "toán" | "toao" | backspaces-applied-last |
-| fused | vi-upper-word | "ĐẠI HỌC" | "DẠI HOC" | no known bug |
 | with-enter | vi-tone-sac | "má" | "ma" | stale-snapshot, mixed-read-dropped, backspaces-applied-last, text-with-enter-lost |
+| with-enter | vi-word-duoc | "được" | "duợc" | no known bug |
+| with-enter | vi-mid-line-inside | "trường" | "trương" | text-with-enter-lost |
+| marker | vi-tone-sac | "má" | "á" | marker-not-inserted |
 | marker | vi-letter-d-stroke | "đi" | "i" | text-after-backspace-dropped, non-ascii-dropped |
-| marker | vi-word-the | "thể" | "ể" | marker-not-inserted |
 
 Checked by hand: the key parser returns the right keys in the right order. In a mixed read the text is usually inserted first and the backspaces act afterwards. The same result (`chao` for `chào`) appears without imetape and without a pty, with Textual's own test driver. `Input` accepts only keys for which Python's `str.isprintable()` is true, which excludes U+200D (emoji joiner) and U+202F.
 
