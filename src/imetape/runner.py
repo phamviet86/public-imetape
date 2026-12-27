@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import re
@@ -18,6 +19,15 @@ from .session import Session, SessionError
 OK, CORRUPTED, UNTESTED = "ok", "corrupted", "untested"
 ENTER_CHOICE = "enter-not-submitted"
 _RAW_BYTE = re.compile("[\udc80-\udcff]")  # a byte that was not UTF-8
+
+
+LONGEST_PAUSE = 0.03  # seconds inside one character
+
+
+def _ends_inside_character(data: bytes) -> bool:
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    decoder.decode(data)
+    return bool(decoder.getstate()[0])
 
 
 @dataclass
@@ -74,6 +84,7 @@ class Runner:
         self._session: Session | None = None
         self._file_offset = 0
         self._output_offset = 0
+        self._pause = 0.0  # longest wait inside one character
         self._folder: tempfile.TemporaryDirectory | None = None
         self._result_path = options.result_file
         if options.result_file == "auto":
@@ -227,8 +238,17 @@ class Runner:
         session = self._session or self._start()
 
         def send(data: bytes, gap: float) -> None:
+            # Some programs give up on half a character after a while, so do
+            # not wait there, and notice when a busy machine made it long.
+            nonlocal cut
+            if cut:
+                self._pause = max(self._pause, time.monotonic() - cut)
+            inside = _ends_inside_character(data)
+            cut = time.monotonic() if inside else 0.0
             result.writes.append(data)
-            session.send(data, gap, o.timeout)
+            session.send(data, min(gap, 0.005) if inside else gap, o.timeout)
+
+        self._pause = cut = 0.0
 
         def missing() -> SessionError:
             hint = ""
@@ -241,23 +261,23 @@ class Runner:
                 raise SessionError(ended + " while text was being typed" + _tail(session))
             if not session.screen.bracketed_paste and data.startswith(PASTE_START.encode()):
                 data = data.removeprefix(PASTE_START.encode()).removesuffix(PASTE_END.encode())
-            if number == len(reads):
+            if submitted and number == len(reads):
                 session.settle(3 * o.gap, 2.0)
                 result.canonical = session.canonical()
                 self._mark(session)
-                if submitted:
-                    send(data, 0.0)
-                    found = self._await_answer(session, o.timeout, right)
-                    if found is not None:
-                        return found, False
-                    # The mark stays, so a late first answer is still noticed.
-                    send(submitted, 0.0)
-                    found = self._await_answer(session, o.timeout, right)
-                    if found is None:
-                        raise missing()
-                    return found, True
+                send(data, 0.0)
+                found = self._await_answer(session, o.timeout, right)
+                if found is not None:
+                    return found, False
+                # The mark stays, so a late first answer is still noticed.
+                send(submitted, 0.0)
+                found = self._await_answer(session, o.timeout, right)
+                if found is None:
+                    raise missing()
+                return found, True
             send(data, o.gap)
         session.settle(3 * o.gap, 2.0)
+        result.canonical = session.canonical()
         self._mark(session)
         if o.submit:
             send(o.submit, 0.0)
@@ -308,6 +328,11 @@ class Runner:
                 result.choice = choice
                 if matches and got not in result.accepted.values():
                     result.reason = "same text in another Unicode normalization form"
+            elif self._pause > LONGEST_PAUSE:
+                result.actual, result.evidence = None, ascii(got)
+                result.reason = (f"this machine paused {self._pause * 1000:.0f} ms inside a "
+                                 "character, so a wrong answer proves nothing")
+                self._stop()
             else:
                 result.status = CORRUPTED
                 typed = result.writes

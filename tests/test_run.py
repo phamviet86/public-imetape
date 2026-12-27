@@ -168,6 +168,10 @@ class NoFalseAccusationTest(unittest.TestCase):
                                 read=["--screen-regex", "^> (.*)$", "--submit", "none"])
         self.assertEqual((code, result["actual"]), (0, "mà"))
 
+    def test_no_long_pause_inside_a_character(self):
+        code, result = self.one("impatient", "--gap", "0.1", profile="midchar", case="euro-cafe")
+        self.assertNotEqual(result["status"], "corrupted", result)
+
     def test_different_answers(self):
         code, result = self.one("two-answers")
         self.assertEqual((code, result["status"]), (2, "untested"))

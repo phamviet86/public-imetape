@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -38,6 +39,13 @@ tty.setraw(0)
 say("> ")
 reads, line = [], LineInput()
 while data := os.read(0, 4096):
+    if bug == "impatient" and data[0] >= 0xC0:
+        try:
+            data.decode()
+        except UnicodeDecodeError:  # gives up on half a character after 50 ms
+            if not select.select([0], [], [], 0.05)[0]:
+                continue
+            data += os.read(0, 4096)
     beyond_ascii = any(b > 127 for b in data)
     if bug == "hang" and beyond_ascii:
         time.sleep(60)
